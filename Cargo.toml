@@ -6,3 +6,4 @@ edition = "2021"
 [dependencies]
 wellen = "0.24"
 zstd = "0.13"
+serde_json = "1"

@@ -1,6 +1,7 @@
 mod json;
 mod kdb;
 mod map;
+mod mcp;
 mod trace;
 
 use std::collections::{HashMap, HashSet};
@@ -63,7 +64,8 @@ fn usage() {
            --max-unmatched <N>     Max unmatched entries listed (default: 50)\n\
            --ignore <substr>       Ignore signals containing substring (repeatable)\n\
          Output:\n\
-           --json                  JSON output (all queries include a standard summary envelope)"
+           --json                  JSON output (all queries include a standard summary envelope)\n\
+           --mcp                   Run as a stdio MCP server using the supplied files as defaults"
     );
 }
 
@@ -105,6 +107,7 @@ struct Args {
     max_unmatched: usize,
     ignore: Vec<String>,
     json: bool,
+    mcp: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -150,6 +153,7 @@ fn parse_args() -> Result<Args, String> {
         max_unmatched: 50,
         ignore: Vec::new(),
         json: false,
+        mcp: false,
     };
     let mut positional: Option<String> = None;
     let mut i = 0usize;
@@ -318,6 +322,7 @@ fn parse_args() -> Result<Args, String> {
                 }
             }
             "--json" => args.json = true,
+            "--mcp" => args.mcp = true,
             "--" => {
                 if i + 1 < raw.len() {
                     if positional.is_some() {
@@ -375,7 +380,42 @@ fn parse_args() -> Result<Args, String> {
         }
     }
 
-    if args.fst_path.is_none() && args.kdb_path.is_none() {
+    if args.mcp {
+        if args.fst_path.is_none() && args.kdb_path.is_none() {
+            return Err("--mcp requires --fst and/or --kdb".to_string());
+        }
+        let query_options = !args.patterns.is_empty()
+            || args.max_vars != 512
+            || args.at_time.is_some()
+            || args.range.is_some()
+            || args.changes_only
+            || args.non_zero_only
+            || args.group_by_time
+            || args.list_scopes
+            || args.signal.is_some()
+            || args.drivers.is_some()
+            || args.fanout.is_some()
+            || args.cone.is_some()
+            || args.cone_depth != 64
+            || args.cone_max_nodes != 4096
+            || args.cone_comb
+            || args.trace_from.is_some()
+            || args.trace_to.is_some()
+            || args.trace_stages != 1
+            || args.trace_mode != "all"
+            || args.trace_max_paths != 100
+            || args.trace_max_hops != 64
+            || args.trace_max_loops != 8
+            || args.trace_max_flop_leaves != 1000
+            || args.trace_max_edge_visits != 2_000_000
+            || args.trace_max_explored != 4_000_000
+            || args.types
+            || args.modules
+            || args.map;
+        if query_options {
+            return Err("--mcp cannot be combined with query options".to_string());
+        }
+    } else if args.fst_path.is_none() && args.kdb_path.is_none() {
         usage();
         return Err("no input file supplied".to_string());
     }
@@ -2715,6 +2755,14 @@ fn main() {
             std::process::exit(2);
         }
     };
+
+    if args.mcp {
+        if let Err(e) = mcp::serve(&args) {
+            eprintln!("mcp error: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
 
     match (&args.fst_path, &args.kdb_path) {
         (Some(fst_path), None) => {
