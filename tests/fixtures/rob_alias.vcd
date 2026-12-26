@@ -1,0 +1,20 @@
+$timescale 1ns $end
+$scope module rob $end
+$scope struct state_rob_entries[5] $end
+$var wire 64 ! pc [63:0] $end
+$var wire 8 " num_misc_dests [7:0] $end
+$upscope $end
+$scope struct state_rob_entries[6] $end
+$var wire 64 ! pc [63:0] $end
+$var wire 8 # num_misc_dests [7:0] $end
+$upscope $end
+$var wire 8 $ state_count [7:0] $end
+$upscope $end
+$enddefinitions $end
+#0
+b1000000000000000000000000000000000000000000000000000000000000000 !
+b10010 "
+b11 #
+b101 $
+#10
+b1000000000000000000000000000000000000000000000000000000000000000 !

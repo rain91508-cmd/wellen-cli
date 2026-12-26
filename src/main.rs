@@ -16,7 +16,8 @@ use trace::{
     TraceOptions, TraceResult, TrieNode,
 };
 use wellen::{
-    viewers, Hierarchy, LoadOptions, ScopeOrVarRef, SignalRef, SignalValueRef, TimeTableIdx, VarRef,
+    viewers, Hierarchy, LoadOptions, ScopeOrVarRef, Signal, SignalRef, SignalValueRef, TimeTableIdx,
+    VarRef,
 };
 
 fn usage() {
@@ -534,6 +535,26 @@ fn collect_vars(
     }
 }
 
+/// wellen `SignalSource::load_signals` sorts and deduplicates the
+/// requested ids (and returns derived signals after non-derived), so
+/// the returned Vec is NOT in request order and may be shorter when
+/// vars alias the same signal. Never zip it positionally against the
+/// requested vars: map each requested ref to its returned position
+/// via `Signal::signal_ref`.
+fn aligned_signal_positions(refs: &[SignalRef], signals: &[Signal]) -> Vec<usize> {
+    let pos: HashMap<SignalRef, usize> = signals
+        .iter()
+        .enumerate()
+        .map(|(i, sig)| (sig.signal_ref(), i))
+        .collect();
+    refs.iter()
+        .map(|r| {
+            *pos.get(r)
+                .expect("load_signals must return every requested signal ref")
+        })
+        .collect()
+}
+
 fn collect_all_vars(hier: &Hierarchy) -> Vec<FstVar> {
     let mut out = Vec::new();
     for item in hier.items() {
@@ -827,6 +848,7 @@ fn run_fst_query(
         .expect("body must be loaded for time queries");
     let refs: Vec<_> = matched.iter().map(|v| v.signal_ref).collect();
     let signals = body.source.load_signals(&refs, hierarchy, true);
+    let sig_pos = aligned_signal_positions(&refs, &signals);
     let tlen = body.time_table.len() as TimeTableIdx;
 
     let mut at_time_values: Option<Vec<String>> = None;
@@ -834,7 +856,7 @@ fn run_fst_query(
     if let Some(t_idx) = args.at_time {
         if args.json {
             let mut values = Vec::new();
-            for (v, sig) in matched.iter().zip(signals.iter()) {
+            for (v, sig) in matched.iter().zip(sig_pos.iter().map(|&i| &signals[i])) {
                 if let Some(offset) = sig.get_offset(t_idx) {
                     let val = decode_signal_val(sig.get_value_at(&offset, 0));
                     if args.non_zero_only && is_zero_or_x(&val) {
@@ -856,7 +878,7 @@ fn run_fst_query(
             at_time_values = Some(values);
         } else {
             println!("time_table_len={tlen}");
-            for (v, sig) in matched.iter().zip(signals.iter()) {
+            for (v, sig) in matched.iter().zip(sig_pos.iter().map(|&i| &signals[i])) {
                 if let Some(offset) = sig.get_offset(t_idx) {
                     let val = decode_signal_val(sig.get_value_at(&offset, 0));
                     if args.non_zero_only && is_zero_or_x(&val) {
@@ -884,7 +906,7 @@ fn run_fst_query(
             while t <= end {
                 let mut any_chg = false;
                 let mut vals = Vec::new();
-                for (idx, (v, sig)) in matched.iter().zip(signals.iter()).enumerate() {
+                for (idx, (v, sig)) in matched.iter().zip(sig_pos.iter().map(|&i| &signals[i])).enumerate() {
                     if let Some(offset) = sig.get_offset(t) {
                         let val = decode_signal_val(sig.get_value_at(&offset, 0));
                         if val != prev[idx] {
@@ -926,7 +948,7 @@ fn run_fst_query(
             while t <= end {
                 let mut cur_vals = Vec::with_capacity(matched.len());
                 let mut any_chg = false;
-                for (idx, (v, sig)) in matched.iter().zip(signals.iter()).enumerate() {
+                for (idx, (v, sig)) in matched.iter().zip(sig_pos.iter().map(|&i| &signals[i])).enumerate() {
                     if let Some(offset) = sig.get_offset(t) {
                         let val = decode_signal_val(sig.get_value_at(&offset, 0));
                         if val != prev[idx] {
@@ -1458,10 +1480,11 @@ fn compute_cone_values(
     }
     let refs: Vec<_> = mapped.iter().map(|&(_, idx)| all[idx].signal_ref).collect();
     let signals = body_ref.source.load_signals(&refs, f.hierarchy, true);
+    let sig_pos = aligned_signal_positions(&refs, &signals);
     let tlen = body_ref.time_table.len() as TimeTableIdx;
     cv.time_table_len = Some(tlen as usize);
     if let Some(t_idx) = args.at_time {
-        for ((node_idx, _), sig) in mapped.iter().zip(signals.iter()) {
+        for ((node_idx, _), sig) in mapped.iter().zip(sig_pos.iter().map(|&i| &signals[i])) {
             if let Some(offset) = sig.get_offset(t_idx) {
                 let val = decode_signal_val(sig.get_value_at(&offset, 0));
                 cv.at_time_values.insert(*node_idx, val);
@@ -1475,7 +1498,7 @@ fn compute_cone_values(
         while t <= end {
             let mut any_chg = false;
             let mut tick_vals: Vec<(usize, String)> = Vec::new();
-            for (mi, ((node_idx, _), sig)) in mapped.iter().zip(signals.iter()).enumerate() {
+            for (mi, ((node_idx, _), sig)) in mapped.iter().zip(sig_pos.iter().map(|&i| &signals[i])).enumerate() {
                 if let Some(offset) = sig.get_offset(t) {
                     let val = decode_signal_val(sig.get_value_at(&offset, 0));
                     if val != prev[mi] {
